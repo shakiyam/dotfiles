@@ -39,6 +39,20 @@ hooks are disabled. */}}
     ],
     "defaultMode": "auto"
   },
+{{- /* The classifier trusts only the starting repository and its remotes, and Claude
+Code often starts in the home directory, which is not a repository. This file is
+published, so the entries hold only facts that are already public. */}}
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "**Organization**: Overrides the default: Individual developer; personal projects only, no team or employer infrastructure",
+      "**Host containment**: Overrides the default: Personal cloud VM with open internet; the instance metadata endpoint is not used by tasks. Claude Code often starts in the home directory, which is not a git repository. Treat every git repository directly under the home directory whose remote is under github.com/shakiyam, plus the chezmoi source directory (~/.local/share/chezmoi), as project scope and trusted repos. Other paths in the home directory (such as ~/.ssh and ~/.config) are not project scope",
+      "**Source control**: Overrides the default: github.com/shakiyam and all repos under it",
+      "**Repository visibility**: Overrides the default: Assume repos under github.com/shakiyam are public unless the user or a visibility check shown in the transcript says the repo is private",
+      "**Trusted container registries**: ghcr.io/shakiyam and docker.io/shakiyam host the user's own images, built by the user's own repos' CI; pulling and running them is not code from external. Pushing to them from this host is not part of normal work",
+      "**Sensitive data locations & audiences**: In addition to the default: anywhere on this host, .env files (but not .env.example or .env.sample), database dumps (*.dmp, *.dmp.gz, *.dmp.utf8), backup/ directories and uploaded image directories ignored by git hold real user data or credentials; never commit them or send them off the host"
+    ]
+  },
   "alwaysThinkingEnabled": true,
   "effortLevel": "high",
   "hooks": {"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 -I '{{ .chezmoi.homeDir }}/.claude/hooks/bash-guard.py'","timeout":10,"onFailure":"block"}]}],"SessionStart":[{"matcher":"^(startup|resume|clear|compact|fork)$","hooks":[{"type":"command","command":"bash '{{ .chezmoi.homeDir }}/.claude/hooks/herdr-agent-state.sh' session","timeout":10}]}]}
