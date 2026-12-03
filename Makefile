@@ -55,6 +55,6 @@ shfmt: ## Format shell scripts
 	@echo -e "\033[36m$@\033[0m"
 	@./tools/shfmt.sh -l -w -i 2 -ci -bn $$(git ls-files '*.sh') dot_bash_profile dot_bashrc
 
-test: ## Test the Claude Code hooks
+test: ## Test the Claude Code hooks and fish functions
 	@echo -e "\033[36m$@\033[0m"
 	@python3 -I -B -m unittest discover -s tests
