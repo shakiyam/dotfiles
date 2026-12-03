@@ -4,15 +4,19 @@ set -Eeu -o pipefail
 # List unfinished work in the repositories directly under a root directory
 # (default: $HOME) and in the chezmoi source directory, after fetching all remotes.
 # Prints lines sorted by repository: <repository>\t<kind>\t<details>
-#   fetch-failed  first line of the git error
-#   uncommitted   staged=<n> unstaged=<n> untracked=<n>
-#   ahead         <branch> <n>  (one line per branch)
-#   behind        <branch> <n>  (one line per branch)
-#   no-upstream   <branch>      (one line per branch; "(gone)" if the upstream was deleted)
-#   stash         <n>
-#   todo-file     <path> items=<n>  (tracked TODO.md; items are "- TODO#<n>" lines)
-#   todo-comment  <path>:<line>:<text>  (one line per line containing TODO, FIXME, XXX or HACK, excluding mentions of TODO.md and TODO#<n> IDs)
-#   clean         no details; printed when none of the above apply
+#   fetch-failed      first line of the git error
+#   uncommitted       staged=<n> unstaged=<n> untracked=<n>
+#   ahead             <branch> <n>  (one line per branch)
+#   behind            <branch> <n>  (one line per branch)
+#   no-upstream       <branch>      (one line per branch; "(gone)" if the upstream was deleted)
+#   stash             <n>
+#   todo-file         <path> items=<n>  (tracked TODO.md; items are "- TODO#<n>" lines)
+#   todo-comment      <path>:<line>:<text>  (one line per line containing TODO, FIXME, XXX or HACK, excluding mentions of TODO.md and TODO#<n> IDs)
+#   workflow-failed   <run-id> <conclusion> <workflow>  (one line per GitHub Actions workflow whose latest
+#                     completed run on the default branch, among the latest 50 runs, failed, timed out or
+#                     failed to start; only for repositories with .github/workflows)
+#   workflow-unknown  first line of the gh error, or why the default branch is unknown
+#   clean             no details; printed when none of the above apply
 
 die() {
   echo "$*" >&2
@@ -38,6 +42,35 @@ list_repositories() {
   if source=$(chezmoi source-path 2>/dev/null) && [[ -e "$source/.git" ]]; then
     (cd "$source" && pwd -P)
   fi
+}
+
+# Prints workflow-failed or workflow-unknown lines for the repository, or nothing if
+# every workflow's latest completed run succeeded.
+scan_workflows() {
+  local repo=$1 remote_head branch runs
+  if ! remote_head=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD); then
+    printf '%s\tworkflow-unknown\t%s\n' "$repo" "origin/HEAD is not set"
+    return
+  fi
+  branch=${remote_head#origin/}
+  # gh lists the newest run first, so the first completed run of each workflow is its
+  # latest result. cancelled is left out because concurrency settings cancel superseded
+  # runs routinely.
+  # shellcheck disable=SC2016 # $run in the filter is a jq variable, not a shell one
+  if ! runs=$(cd "$repo" && gh run list --branch "$branch" --limit 50 \
+    --json workflowName,status,conclusion,databaseId \
+    --jq 'reduce (.[] | select(.status == "completed")) as $run ({};
+            if has($run.workflowName) then . else .[$run.workflowName] = $run end)
+          | .[]
+          | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")
+          | "\(.databaseId) \(.conclusion) \(.workflowName)"' 2>"$GH_ERROR"); then
+    printf '%s\tworkflow-unknown\t%s\n' "$repo" "$(head -n 1 "$GH_ERROR")"
+    return
+  fi
+  local line
+  while IFS= read -r line; do
+    printf '%s\tworkflow-failed\t%s\n' "$repo" "$line"
+  done < <(printf '%s' "$runs" | grep -v '^$' || true)
 }
 
 scan() {
@@ -112,10 +145,23 @@ scan() {
     found=true
   done < <(git -C "$repo" grep -nIP '\b(TODO|FIXME|XXX|HACK)\b(?!\.md|#)' -- . ':(exclude,glob)**/TODO.md' || true)
 
+  local workflows
+  if [[ -d "$repo/.github/workflows" ]]; then
+    workflows=$(scan_workflows "$repo")
+    if [[ -n "$workflows" ]]; then
+      printf '%s\n' "$workflows"
+      found=true
+    fi
+  fi
+
   if [[ "$found" == false ]]; then
     printf '%s\tclean\n' "$repo"
   fi
 }
+
+GH_ERROR=$(mktemp)
+readonly GH_ERROR
+trap 'rm -f "$GH_ERROR"' EXIT
 
 mapfile -t REPOSITORIES < <(list_repositories | sort -u)
 readonly REPOSITORIES
