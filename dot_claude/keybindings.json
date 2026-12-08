@@ -1,0 +1,14 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-keybindings.json",
+  "$docs": "https://code.claude.com/docs/en/keybindings",
+  "$comment": "Enter inserts a newline because an Enter meant to confirm Japanese IME input sent unfinished prompts; Ctrl+Enter submits because Alt+Enter does not get through SSH and herdr",
+  "bindings": [
+    {
+      "context": "Chat",
+      "bindings": {
+        "enter": "chat:newline",
+        "ctrl+enter": "chat:submit"
+      }
+    }
+  ]
+}
