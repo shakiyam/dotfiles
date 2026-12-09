@@ -5,20 +5,15 @@ import subprocess
 import tempfile
 import unittest
 
-HWS = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "dot_config"
-    / "fish"
-    / "functions"
-    / "hws.fish"
-)
+HWS = pathlib.Path(__file__).resolve().parent.parent / "dot_local" / "bin" / "executable_hws"
 
 CURRENT_WORKSPACE = "w0"
 CURRENT_TAB = "w0:t1"
 
 # The stub records each herdr call as a JSON line and answers the creation commands with
 # the IDs the real CLI returns, so the test can follow which tab and pane each call hits.
-# tab list reports as many tabs in the current workspace as HERDR_TABS holds.
+# tab list reports as many tabs in the current workspace as HERDR_TABS holds, and agent
+# start fails as an agent that never becomes ready does when HERDR_AGENT_FAILS is set.
 HERDR_STUB = """#!/bin/bash
 jq -cn '$ARGS.positional' --args -- "$@" >>"$HERDR_LOG"
 created() {
@@ -35,6 +30,13 @@ case "$1 $2" in
   "tab list")
     jq -cn --argjson n "$(cat "$HERDR_TABS")" \\
       '{result: {tabs: [range($n) | {tab_id: "w0:t\\(. + 1)"}]}}'
+    ;;
+  "agent start")
+    if [ -n "${HERDR_AGENT_FAILS:-}" ]; then
+      echo '{"error":{"code":"agent_not_ready"}}' >&2
+      exit 1
+    fi
+    echo '{"result":{}}'
     ;;
   *)
     echo '{"result":{}}'
@@ -108,7 +110,7 @@ class HwsTest(unittest.TestCase):
 
     def run_hws(self, *args, cwd):
         return subprocess.run(
-            ["fish", "--no-config", "-c", f"source {HWS}; hws $argv", *args],
+            ["bash", str(HWS), *args],
             cwd=cwd,
             env=self.env,
             capture_output=True,
@@ -215,6 +217,48 @@ class HwsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not a directory", result.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_starts_a_named_agent_in_a_new_workspace_after_the_side_tabs(self):
+        # Even with only this tab open, the current workspace belongs to the orchestrating
+        # session, so --agent never takes it over and never moves the focus.
+        result = self.run_hws("--agent", "tracking", str(self.tracking_repo), cwd=self.home)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        repo = str(self.tracking_repo)
+        self.assertEqual(
+            self.calls(),
+            [
+                ["workspace", "create", "--cwd", repo, "--no-focus"],
+                ["tab", "rename", "w1:t1", "claude"],
+                new_tab("w1", repo, "hunk"),
+                ["pane", "run", "w1:p2", "hunk diff '@{u}' --watch"],
+                new_tab("w1", repo, "shell"),
+                [
+                    "agent",
+                    "start",
+                    "tracking",
+                    "--kind",
+                    "claude",
+                    "--pane",
+                    "w1:p1",
+                    "--",
+                    "--name",
+                    "tracking",
+                ],
+            ],
+        )
+        self.assertEqual(result.stdout, "w1\n")
+
+    def test_prints_the_workspace_and_fails_when_the_agent_does_not_start(self):
+        self.env["HERDR_AGENT_FAILS"] = "1"
+
+        result = self.run_hws("--agent", "tracking", str(self.tracking_repo), cwd=self.home)
+
+        self.assertNotEqual(result.returncode, 0)
+        # The caller still needs the workspace to inspect the agent and close it later.
+        self.assertEqual(result.stdout, "w1\n")
+        self.assertIn("agent_not_ready", result.stderr)
+        self.assertEqual(self.created_tab_labels(), ["hunk", "shell"])
 
 
 if __name__ == "__main__":

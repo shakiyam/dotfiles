@@ -49,12 +49,12 @@ settings_json: ## Check that JSON templates render to valid JSON
 
 shellcheck: ## Lint shell scripts
 	@echo -e "\033[36m$@\033[0m"
-	@./tools/shellcheck.sh $$(git ls-files '*.sh') dot_bash_profile dot_bashrc
+	@./tools/shellcheck.sh $$(git ls-files '*.sh') dot_bash_profile dot_bashrc dot_local/bin/executable_hws
 
 shfmt: ## Format shell scripts
 	@echo -e "\033[36m$@\033[0m"
-	@./tools/shfmt.sh -l -w -i 2 -ci -bn $$(git ls-files '*.sh') dot_bash_profile dot_bashrc
+	@./tools/shfmt.sh -l -w -i 2 -ci -bn $$(git ls-files '*.sh') dot_bash_profile dot_bashrc dot_local/bin/executable_hws
 
-test: ## Test the Claude Code hooks and fish functions
+test: ## Test the Claude Code hooks and scripts
 	@echo -e "\033[36m$@\033[0m"
 	@python3 -I -B -m unittest discover -s tests

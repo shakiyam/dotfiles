@@ -1,0 +1,76 @@
+#!/bin/bash
+set -Eeu -o pipefail
+
+# Herdr workspace with claude, hunk, and shell tabs
+#
+# Usage: hws [--agent <name>] [dir]
+#
+# Without --agent, the user's own claude starts in the workspace. With --agent, as the
+# orchestrate-repos skill calls it, a claude agent of that name starts in a new
+# workspace that keeps the focus where it is, and the workspace ID goes to stdout.
+
+die() {
+  echo "hws: $*" >&2
+  exit 1
+}
+
+side_tabs() {
+  local workspace=$1 dir=$2 root base pane
+  # A repository already watched by a hunk session elsewhere does not need a second one
+  if root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) \
+    && ! hunk session list --json | jq -e --arg root "$root" 'any(.sessions[]; .repoRoot == $root)' >/dev/null; then
+    base=HEAD
+    if git -C "$dir" rev-parse '@{u}' >/dev/null 2>&1; then
+      base='@{u}'
+    fi
+    pane=$(herdr tab create --workspace "$workspace" --cwd "$dir" --label hunk --no-focus | jq -r .result.root_pane.pane_id)
+    # Quote the revision so the fish shell in the pane does not brace-expand @{u}
+    herdr pane run "$pane" "hunk diff '$base' --watch" >/dev/null
+  fi
+  herdr tab create --workspace "$workspace" --cwd "$dir" --label shell --no-focus >/dev/null
+}
+
+main() {
+  local agent='' dir created workspace pane
+  if [[ ${1:-} == --agent ]]; then
+    [[ $# -ge 2 ]] || die '--agent needs a name'
+    agent=$2
+    shift 2
+  fi
+  [[ ${HERDR_ENV:-} == 1 ]] || die 'not inside herdr'
+  dir=$(realpath -m "${1:-.}")
+  [[ -d $dir ]] || die "$dir: not a directory"
+
+  # Take over the current workspace only while it holds nothing but this tab, so tabs
+  # for different directories never mix in one workspace
+  if [[ -z $agent && $# -eq 0 ]] \
+    && [[ $(herdr tab list --workspace "$HERDR_WORKSPACE_ID" | jq '.result.tabs | length') -eq 1 ]]; then
+    herdr tab rename "$HERDR_TAB_ID" claude >/dev/null
+    side_tabs "$HERDR_WORKSPACE_ID" "$dir"
+    exec claude
+  fi
+
+  # Without --label, herdr keeps renaming the workspace after its pane's cwd
+  if [[ -n $agent ]]; then
+    created=$(herdr workspace create --cwd "$dir" --no-focus)
+  else
+    created=$(herdr workspace create --cwd "$dir" --focus)
+  fi
+  workspace=$(jq -r .result.workspace.workspace_id <<<"$created")
+  pane=$(jq -r .result.root_pane.pane_id <<<"$created")
+  herdr tab rename "$(jq -r .result.tab.tab_id <<<"$created")" claude >/dev/null
+  if [[ -z $agent ]]; then
+    herdr pane run "$pane" claude >/dev/null
+    side_tabs "$workspace" "$dir"
+    return
+  fi
+
+  # The agent starts last because herdr agent start fails when the agent stops short of
+  # being ready, as at a folder trust prompt; the workspace is printed first so that the
+  # caller can still inspect the agent and close the workspace then.
+  side_tabs "$workspace" "$dir"
+  echo "$workspace"
+  herdr agent start "$agent" --kind claude --pane "$pane" -- --name "$agent" >&2
+}
+
+main "$@"

@@ -1,0 +1,2 @@
+# hws moved from a fish function to ~/.local/bin/hws, which the old function would shadow
+.config/fish/functions/hws.fish
