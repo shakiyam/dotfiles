@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""PreToolUse hook that asks before a session edits a file in another repository.
+"""PreToolUse hook that denies a session's edit to a file in another repository.
 
 Work in a repository belongs to that repository's own session, where the user can
 watch the diff in Hunk; the instructions alone did not stop sessions from editing
 sibling repositories directly. For Edit, Write, and NotebookEdit, this hook finds
 the git top level of the target file and of the directory the session started in
 (CLAUDE_PROJECT_DIR, or the event's cwd without it). When the target is inside a
-repository other than the session's own, it returns an "ask" decision so that the
-user sees the reason in the permission prompt. Files outside any repository, such
+repository other than the session's own, it returns a "deny" decision whose reason
+tells Claude how to proceed instead. It does not "ask" because Claude Code shows an
+ask reason only to the user, so a Claude whose edit the user refused could only
+stop rather than switch to the right workflow. Files outside any repository, such
 as memories, scratchpads, and deployed dotfiles, pass without a decision.
 
 It is a reminder of the workflow, not a security boundary, so it fails open: on an
@@ -59,16 +61,17 @@ def main():
     project_top = repository_top(project)
     if target_top is None or target_top == project_top:
         return 0
-    started_in = f"the repository {project_top}" if project_top else "no repository"
+    session_repo = f"the repository {project_top}" if project_top else "no repository"
     reason = (
         f"cross-repo-edit-check: {target} is in the repository {target_top},"
-        f" but this session started in {started_in}."
-        " Edit it from that repository's own session (orchestrate-repos)."
+        f" but this session belongs to {session_repo}. Do not edit it directly or work"
+        " around this check with Bash; hand the change to that repository's own"
+        " session with orchestrate-repos."
     )
     decision = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
+            "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         }
     }

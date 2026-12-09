@@ -55,56 +55,59 @@ class CrossRepoEditCheckTest(unittest.TestCase):
         self.nested_repo = self.session_repo / "vendor" / "nested"
         (self.nested_repo / ".git").mkdir(parents=True)
 
-    def assert_asks(self, result, path, repo):
+    def assert_denies(self, result, path, repo):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = json.loads(result.stdout)["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "PreToolUse")
-        self.assertEqual(output["permissionDecision"], "ask")
+        # Claude Code shows a deny reason to Claude, so the reason must name the file,
+        # its repository, and the workflow to switch to.
+        self.assertEqual(output["permissionDecision"], "deny")
         self.assertIn(str(path), output["permissionDecisionReason"])
         self.assertIn(str(repo), output["permissionDecisionReason"])
+        self.assertIn("orchestrate-repos", output["permissionDecisionReason"])
 
     def assert_allows(self, result):
         # An empty stdout with exit 0 leaves the decision to the usual permission flow.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
-    def test_asks_when_a_session_outside_any_repository_edits_a_repository(self):
+    def test_denies_when_a_session_outside_any_repository_edits_a_repository(self):
         target = self.sibling_repo / "Makefile"
         result = run_hook({"file_path": str(target)}, project_dir=self.outside)
-        self.assert_asks(result, target, self.sibling_repo)
+        self.assert_denies(result, target, self.sibling_repo)
 
-    def test_asks_when_a_repository_session_edits_a_sibling_repository(self):
+    def test_denies_when_a_repository_session_edits_a_sibling_repository(self):
         target = self.sibling_repo / "AGENTS.md"
         result = run_hook({"file_path": str(target)}, project_dir=self.session_repo)
-        self.assert_asks(result, target, self.sibling_repo)
+        self.assert_denies(result, target, self.sibling_repo)
 
-    def test_asks_when_writing_a_new_deep_path_in_another_repository(self):
+    def test_denies_when_writing_a_new_deep_path_in_another_repository(self):
         target = self.sibling_repo / "new" / "dir" / "file.txt"
         result = run_hook(
             {"file_path": str(target), "content": ""},
             project_dir=self.session_repo,
             tool_name="Write",
         )
-        self.assert_asks(result, target, self.sibling_repo)
+        self.assert_denies(result, target, self.sibling_repo)
 
-    def test_asks_for_a_notebook_in_another_repository(self):
+    def test_denies_for_a_notebook_in_another_repository(self):
         target = self.sibling_repo / "analysis.ipynb"
         result = run_hook(
             {"notebook_path": str(target), "new_source": ""},
             project_dir=self.session_repo,
             tool_name="NotebookEdit",
         )
-        self.assert_asks(result, target, self.sibling_repo)
+        self.assert_denies(result, target, self.sibling_repo)
 
-    def test_asks_for_a_repository_whose_git_entry_is_a_file(self):
+    def test_denies_for_a_repository_whose_git_entry_is_a_file(self):
         target = self.worktree_repo / "README.md"
         result = run_hook({"file_path": str(target)}, project_dir=self.session_repo)
-        self.assert_asks(result, target, self.worktree_repo)
+        self.assert_denies(result, target, self.worktree_repo)
 
-    def test_asks_for_a_repository_nested_in_the_session_repository(self):
+    def test_denies_for_a_repository_nested_in_the_session_repository(self):
         target = self.nested_repo / "lib.py"
         result = run_hook({"file_path": str(target)}, project_dir=self.session_repo)
-        self.assert_asks(result, target, self.nested_repo)
+        self.assert_denies(result, target, self.nested_repo)
 
     def test_allows_a_file_in_the_session_repository(self):
         target = self.session_repo / "src" / "main.py"
@@ -126,7 +129,7 @@ class CrossRepoEditCheckTest(unittest.TestCase):
         own_target = self.session_repo / "src" / "main.py"
         # The same cwd must flag the sibling and pass its own repository, which shows
         # that the cwd, not some other default, became the session's repository.
-        self.assert_asks(
+        self.assert_denies(
             run_hook({"file_path": str(sibling_target)}, cwd=self.session_repo),
             sibling_target,
             self.sibling_repo,
