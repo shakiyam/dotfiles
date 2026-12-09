@@ -51,10 +51,15 @@ class ContextHandoffTest(unittest.TestCase):
             env=env,
         )
 
-    def statusline(self, session_id, used_percentage):
+    def record(self, session_id, used_percentage):
         return self.run_hook(
-            "statusline",
-            {"session_id": session_id, "context_window": {"used_percentage": used_percentage}},
+            "record",
+            {
+                "session_id": session_id,
+                "cwd": "/somewhere/else",
+                "workspace": {"project_dir": PROJECT, "current_dir": "/somewhere/else"},
+                "context_window": {"used_percentage": used_percentage},
+            },
         )
 
     def prompt(self, session_id):
@@ -85,29 +90,31 @@ class ContextHandoffTest(unittest.TestCase):
         self.assertEqual(output["hookEventName"], event_name)
         return output["additionalContext"]
 
-    def test_statusline_shows_and_records_the_usage(self):
-        result = self.statusline("busy-session", 42.4)
+    def test_record_saves_the_usage_and_prints_the_project_handoff_path(self):
+        # The status line input names the project in workspace.project_dir, which stays
+        # put while cwd follows the session's cd.
+        result = self.record("busy-session", 42.4)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "ctx 42%")
+        self.assertEqual(result.stdout.strip(), str(self.handoff))
         self.assertEqual((self.usage_dir / "busy-session").read_text(), "42.4")
 
-    def test_statusline_shows_a_placeholder_and_keeps_the_record_when_usage_is_null(self):
+    def test_record_keeps_the_last_usage_when_usage_is_null(self):
         # Early in a session used_percentage is null; the last known value stays.
-        self.statusline("busy-session", 61)
-        result = self.statusline("busy-session", None)
+        self.record("busy-session", 61)
+        result = self.record("busy-session", None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "ctx --")
+        self.assertEqual(result.stdout.strip(), str(self.handoff))
         self.assertEqual((self.usage_dir / "busy-session").read_text(), "61")
 
     def test_prompt_asks_for_a_handoff_at_the_threshold(self):
-        self.statusline("long-session", 50)
+        self.record("long-session", 50)
         context = self.additional_context(self.prompt("long-session"), "UserPromptSubmit")
         self.assertIn("50%", context)
         self.assertIn("/clear", context)
         self.assertIn(str(self.handoff), context)
 
     def test_prompt_stays_silent_below_the_threshold(self):
-        self.statusline("short-session", 49.9)
+        self.record("short-session", 49.9)
         result = self.prompt("short-session")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
@@ -161,7 +168,7 @@ class ContextHandoffTest(unittest.TestCase):
         # handoff on the next prompt.
         for source in ("startup", "clear", "compact"):
             with self.subTest(source=source):
-                self.statusline("restarted-session", 80)
+                self.record("restarted-session", 80)
                 self.session(source, session_id="restarted-session")
                 self.assertFalse((self.usage_dir / "restarted-session").exists())
                 self.assertEqual(self.prompt("restarted-session").stdout, "")
@@ -169,13 +176,13 @@ class ContextHandoffTest(unittest.TestCase):
     def test_session_keeps_the_usage_on_resume_and_fork(self):
         for source in ("resume", "fork"):
             with self.subTest(source=source):
-                self.statusline("continued-session", 80)
+                self.record("continued-session", 80)
                 self.session(source, session_id="continued-session")
                 self.assertTrue((self.usage_dir / "continued-session").exists())
 
     def test_session_removes_usage_records_older_than_a_week(self):
-        self.statusline("stale-session", 70)
-        self.statusline("fresh-session", 70)
+        self.record("stale-session", 70)
+        self.record("fresh-session", 70)
         eight_days_ago = time.time() - 8 * 24 * 60 * 60
         os.utime(self.usage_dir / "stale-session", (eight_days_ago, eight_days_ago))
         self.session("startup")

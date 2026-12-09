@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Status line and hooks that let a long session hand its work over to a fresh one.
+"""Hooks that let a long session hand its work over to a fresh one.
 
 Automatic compaction loses detail, while writing a handoff file at a stopping point
 and running /clear has carried work over intact. Hook input has no context usage,
 so the usage travels from the status line to the UserPromptSubmit hook in a file:
 
-- statusline: shows the context usage and records used_percentage, which is relative
-  to the window that triggers automatic compaction, in a file per session.
+- record (called by the status line script with its input): records used_percentage,
+  which is relative to the window that triggers automatic compaction, in a file per
+  session, and prints the project's handoff path for the status line to check.
 - prompt (UserPromptSubmit): when the recorded usage is at or over THRESHOLD, tells
   Claude to propose a handoff at the next stopping point.
 - session (SessionStart): names the project's handoff path, which a new session
@@ -59,7 +60,13 @@ def handoffs_dir():
 
 
 def project_key(event):
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"]
+    # Status line input names the project in workspace.project_dir; hook input has
+    # only cwd, which CLAUDE_PROJECT_DIR overrides because cwd follows the session's cd.
+    project = (
+        (event.get("workspace") or {}).get("project_dir")
+        or os.environ.get("CLAUDE_PROJECT_DIR")
+        or event["cwd"]
+    )
     return re.sub(r"[^0-9A-Za-z]", "-", project)
 
 
@@ -72,11 +79,11 @@ def print_context(event_name, context):
     print(json.dumps(output))
 
 
-def statusline(event):
+def record(event):
     used = (event.get("context_window") or {}).get("used_percentage")
+    print(handoff_path(event))
     if used is None:
         # used_percentage is null early in a session; the last record stays valid.
-        print("ctx --")
         return
     path = usage_path(event["session_id"])
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
@@ -86,7 +93,6 @@ def statusline(event):
     with open(temporary, "w") as file:
         file.write(str(used))
     os.replace(temporary, path)
-    print(f"ctx {used:.0f}%")
 
 
 def prompt(event):
@@ -162,7 +168,7 @@ def session(event):
 
 
 def main():
-    commands = {"statusline": statusline, "prompt": prompt, "session": session}
+    commands = {"record": record, "prompt": prompt, "session": session}
     try:
         command = commands[sys.argv[1]]
         event = json.load(sys.stdin)
