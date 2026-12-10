@@ -13,7 +13,7 @@ set -Eeu -o pipefail
 # does not end this way.
 # Exits 0 after printing new notes, 1 when a hunk command fails, the owner is gone, or a required command is missing,
 # and 0 with a message when another wait for the same repository is already running.
-# WATCH_NOTES_INTERVAL sets the polling interval in seconds (default 2).
+# WATCH_NOTES_INTERVAL sets the polling interval in seconds (default 5).
 
 die() {
   echo "$*" >&2
@@ -51,7 +51,7 @@ for COMMAND in flock git hunk jq ps; do
   fi
 done
 readonly REPOSITORY=$1
-readonly INTERVAL=${WATCH_NOTES_INTERVAL:-2}
+readonly INTERVAL=${WATCH_NOTES_INTERVAL:-5}
 OWNER=$(find_owner)
 readonly OWNER
 
