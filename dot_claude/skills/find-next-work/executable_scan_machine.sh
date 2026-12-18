@@ -8,7 +8,8 @@ set -Eeu -o pipefail
 #   package-lists-stale  last success <date>  (the package lists were last fetched 3 or more days ago,
 #                        so a missing packages-upgradable line proves nothing)
 #   unit-failed          system|user <unit>  (one line per systemd unit)
-#   mise-problem         first line of the problem or warning  (one line per item mise doctor lists)
+#   mise-problem         first line of the problem or warning  (one line per item mise doctor lists,
+#                        except a PATH warning about only Claude Code's rm guards)
 #   disk-low             <mount point> space=<n>%|inodes=<n>%  (one line per file system on a disk
 #                        with 80% or more in use)
 #   check-skipped        <kind>: <reason>  (the check could not be made)
@@ -123,8 +124,32 @@ check_mise() {
   output=$(cd "$HOME" && mise doctor 2>"$ERROR") || status=$?
   # A failed background update is only a warning, which leaves the exit status at 0, and
   # --json omits some of the problems, so the lists in the text output are what counts.
-  items=$(awk '/^[0-9]+ (warning|problem)s? found:$/ { listed = 1; next }
-    listed && sub(/^[0-9]+\. /, "")' <<<"$output")
+  # Claude Code puts a directory under ~/.claude/rm-guard/ holding only rm at the front of
+  # PATH in its sessions, so a warning that only those directories precede the mise tool
+  # paths is about the caller's session, not the user's shell.
+  items=$(awk -v guard="$HOME/.claude/rm-guard/" '
+    function flush() {
+      if (item != "" && !(path_item && paths > 0 && guards_only)) print item
+      item = ""; path_item = 0; paths = 0; guards_only = 1
+    }
+    /^[0-9]+ (warning|problem)s? found:$/ { flush(); listed = 1; next }
+    !listed { next }
+    /^[0-9]+\. / {
+      flush()
+      item = $0
+      sub(/^[0-9]+\. /, "", item)
+      path_item = item ~ /^mise tool paths are not first in PATH/
+      next
+    }
+    path_item && /^ +[~\/]/ {
+      path = $0
+      sub(/^ +/, "", path)
+      paths++
+      if (index(path, "~/.claude/rm-guard/") != 1 && index(path, guard) != 1) guards_only = 0
+      next
+    }
+    /^$/ { flush() }
+    END { flush() }' <<<"$output")
   if [[ -n "$items" ]]; then
     while IFS= read -r line; do
       report mise-problem "$line"

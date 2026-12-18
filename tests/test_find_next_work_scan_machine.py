@@ -158,6 +158,40 @@ class FindNextWorkScanMachineTest(unittest.TestCase):
             [["mise-problem", "shims are missing"], ["mise-problem", "failed to load settings"]],
         )
 
+    def test_ignores_a_path_warning_about_only_claude_code_rm_guards(self):
+        # mise abbreviates the home directory to ~, but the full path is accepted too.
+        self.fake(
+            DOCTOR,
+            "2 warnings found:\n\n"
+            "1. mise tool paths are not first in PATH. These paths take precedence:\n"
+            "     ~/.claude/rm-guard/first-session\n"
+            f"     {self.home}/.claude/rm-guard/second-session\n"
+            "   This may cause system-installed tools to be used.\n\n"
+            "2. actionlint is deprecated\n\n"
+            "No problems found\n",
+        )
+        self.assertEqual(self.scan(), [["mise-problem", "actionlint is deprecated"]])
+
+    def test_reports_a_path_warning_when_another_path_precedes_too(self):
+        self.fake(
+            DOCTOR,
+            "1 warning found:\n\n"
+            "1. mise tool paths are not first in PATH. These paths take precedence:\n"
+            "     ~/.claude/rm-guard/session\n"
+            "     /usr/local/bin\n"
+            "   This may cause system-installed tools to be used.\n\n"
+            "No problems found\n",
+        )
+        self.assertEqual(
+            self.scan(),
+            [
+                [
+                    "mise-problem",
+                    "mise tool paths are not first in PATH. These paths take precedence:",
+                ]
+            ],
+        )
+
     def test_reports_a_mise_failure_that_lists_no_problems(self):
         self.fake(DOCTOR, "", stderr="\nmise::config::parse_error\nsecond line\n", status=1)
         self.assertEqual(
