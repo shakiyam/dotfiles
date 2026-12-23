@@ -117,7 +117,8 @@ def find_closing_parenthesis(text, index):
 def take_substitutions(text):
     """Replace $(...) and `...` outside single quotes with a word, returning their contents.
 
-    Comments are dropped as well, but not the newlines that end them.
+    Comments are dropped as well, but not the newlines that end them. A backslash and the
+    newline after it are dropped as Bash does, because shlex would keep the newline in a word.
     """
     result, inner = [], []
     index, quote = 0, None
@@ -128,6 +129,8 @@ def take_substitutions(text):
                 quote = None
             result.append(char)
             index += 1
+        elif text.startswith("\\\n", index):
+            index += 2
         elif char == "\\" and index + 1 < len(text):
             result.append(text[index : index + 2])
             index += 2

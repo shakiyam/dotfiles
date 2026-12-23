@@ -55,6 +55,14 @@ COMMANDS_TO_BLOCK = {
     "push_between_apostrophes_in_substitution_comments": (
         "echo $(true # '\n); echo \"$(git push)\" # '\necho $(true)"
     ),
+    "push_on_continuation_line": "git \\\n  push",
+    "push_split_inside_word": "git pu\\\nsh",
+    "push_ending_with_continuation": "git push\\\n",
+    "push_on_continuation_line_in_substitution": "echo $(git \\\n  push)",
+    "push_on_continuation_line_in_double_quotes": 'bash -c "git \\\n  push"',
+    "push_after_comment_ending_with_backslash": "true # note \\\ngit push",
+    "sudo_on_continuation_line": "env \\\n  sudo ls",
+    "rm_flags_on_continuation_line": "rm \\\n  -rf build",
 }
 
 # Each command hides the end of a substitution behind a parenthesis that is only text. The
@@ -102,6 +110,8 @@ COMMANDS_TO_ALLOW = {
     "case_pattern_in_substitution": "echo $(case x in x) echo y;; esac)",
     "comment_with_apostrophe_in_substitution": "echo $(true # don't\n)",
     "hash_following_escaped_space_in_substitution": "echo $(echo \\ #)",
+    "log_grepping_push_on_continuation_line": "git log \\\n  --grep push",
+    "backslash_and_newline_in_single_quotes": "printf '%s' 'git \\\npush'",
 }
 
 
