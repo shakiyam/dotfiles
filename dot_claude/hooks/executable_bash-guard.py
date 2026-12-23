@@ -22,6 +22,7 @@ import sys
 
 SEPARATOR_CHARS = set(";&|()\n")
 REDIRECTION_CHARS = set("<>")
+CHARS_BEFORE_COMMENT = SEPARATOR_CHARS | set(" \t")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 # Words that start a command inside a compound command, such as `do git push`.
 RESERVED_WORDS = {"!", "{", "}", "do", "done", "elif", "else", "fi", "if", "then", "until", "while"}
@@ -65,7 +66,10 @@ def split_heredocs(text):
 
 
 def take_substitutions(text):
-    """Replace $(...) and `...` outside single quotes with a word, returning their contents."""
+    """Replace $(...) and `...` outside single quotes with a word, returning their contents.
+
+    Comments are dropped as well, but not the newlines that end them.
+    """
     result, inner = [], []
     index, quote = 0, None
     while index < len(text):
@@ -99,6 +103,9 @@ def take_substitutions(text):
             inner.append(text[index + 1 : end])
             result.append("_")
             index = end + 1
+        elif char == "#" and not quote and (not result or result[-1] in CHARS_BEFORE_COMMENT):
+            newline = text.find("\n", index)
+            index = newline if newline >= 0 else len(text)
         else:
             result.append(char)
             index += 1
@@ -112,6 +119,9 @@ def simple_commands(text):
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    # shlex would drop the newline after a comment, joining the next command to this one,
+    # and would start a comment inside a word; take_substitutions drops comments instead.
+    lexer.commenters = ""
     try:
         tokens = list(lexer)
     except ValueError as error:

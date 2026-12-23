@@ -47,6 +47,11 @@ COMMANDS_TO_BLOCK = {
     "rm_long_flags": "rm --recursive --force build",
     "rm_through_command": "command rm -rf build",
     "unbalanced_quote": "echo 'unterminated",
+    "push_on_line_after_comment": "true # note\ngit push",
+    "push_on_line_after_comment_in_substitution": "echo $(true # note\ngit push)",
+    "push_after_hash_inside_word": "echo a#b; git push",
+    "push_after_hash_following_escaped_space": "echo \\ #; git push",
+    "push_between_apostrophes_in_comments": "true # '\necho \"$(git push)\" # '",
 }
 
 # Each command mentions a blocked word without running the blocked action, so blocking
@@ -70,6 +75,8 @@ COMMANDS_TO_ALLOW = {
     ),
     "status_with_redirections": "git status 2>&1 >/dev/null",
     "find_exec_without_denied_command": "find . -name '*.sh' -exec shellcheck {} +",
+    "comment_with_apostrophe": "git status # don't push",
+    "comment_mentioning_push_command": "git status # then; git push",
 }
 
 
