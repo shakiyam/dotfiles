@@ -52,6 +52,24 @@ COMMANDS_TO_BLOCK = {
     "push_after_hash_inside_word": "echo a#b; git push",
     "push_after_hash_following_escaped_space": "echo \\ #; git push",
     "push_between_apostrophes_in_comments": "true # '\necho \"$(git push)\" # '",
+    "push_between_apostrophes_in_substitution_comments": (
+        "echo $(true # '\n); echo \"$(git push)\" # '\necho $(true)"
+    ),
+}
+
+# Each command hides the end of a substitution behind a parenthesis that is only text. The
+# hook must find the push itself, not merely fail to parse the command.
+PUSHES_AROUND_LITERAL_PARENTHESES = {
+    "push_after_single_quoted_parenthesis": "echo $(echo ')'; git push)",
+    "push_after_double_quoted_parenthesis": 'echo $(echo ")"; git push)',
+    "push_after_escaped_parenthesis": "echo $(echo \\); git push)",
+    "push_after_escaped_quote_in_double_quotes": 'echo $(echo "\\")"; git push)',
+    "push_after_parenthesis_in_backticks": "echo $(echo `echo ')'`; git push)",
+    "push_after_parenthesis_in_comment": "echo $(true # :)\ngit push)",
+    "push_in_quoted_substitution": "echo \"$(echo ')'; git push)\"",
+    "push_in_nested_quoted_substitution": 'echo "$(echo "$(echo ")"; git push)")"',
+    "push_after_nested_quoted_substitution": 'echo "$(echo "$(echo ")")"; git push)"',
+    "push_after_substitution": "echo \"$(grep '(' f)\"; git push",
 }
 
 # Each command mentions a blocked word without running the blocked action, so blocking
@@ -77,6 +95,13 @@ COMMANDS_TO_ALLOW = {
     "find_exec_without_denied_command": "find . -name '*.sh' -exec shellcheck {} +",
     "comment_with_apostrophe": "git status # don't push",
     "comment_mentioning_push_command": "git status # then; git push",
+    "escaped_parenthesis_in_quoted_pattern": "echo \"$(grep -E '^ json \\(' f)\"",
+    "quoted_opening_parenthesis_in_substitution": "echo $(grep '(' f)",
+    "quoted_closing_parenthesis_in_substitution": "echo $(grep ')' f)",
+    "double_quoted_parenthesis_in_quoted_substitution": 'echo "$(grep "(" f)"',
+    "case_pattern_in_substitution": "echo $(case x in x) echo y;; esac)",
+    "comment_with_apostrophe_in_substitution": "echo $(true # don't\n)",
+    "hash_following_escaped_space_in_substitution": "echo $(echo \\ #)",
 }
 
 
@@ -104,6 +129,13 @@ class BashGuardTest(unittest.TestCase):
                 # that the hook itself made the decision and gave Claude a reason.
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertTrue(result.stderr.startswith("bash-guard: "), result.stderr)
+
+    def test_finds_pushes_around_literal_parentheses(self):
+        for role, command in PUSHES_AROUND_LITERAL_PARENTHESES.items():
+            with self.subTest(role=role):
+                result = run_hook(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stderr, "bash-guard: git push is left to the user\n")
 
     def test_allows_commands_that_only_mention_denied_words(self):
         for role, command in COMMANDS_TO_ALLOW.items():

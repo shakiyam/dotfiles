@@ -65,6 +65,55 @@ def split_heredocs(text):
     return "\n".join(kept), bodies
 
 
+def find_comment_end(text, index):
+    newline = text.find("\n", index)
+    return newline if newline >= 0 else len(text)
+
+
+def find_closing_backquote(text, index):
+    end = text.find("`", index)
+    if end < 0:
+        raise BlockedError("cannot parse an unterminated backquote")
+    return end
+
+
+def find_closing_parenthesis(text, index):
+    """Return the position of the parenthesis that closes the one opened just before index.
+
+    Quotes start afresh inside $(...), even when it is itself inside double quotes.
+    Comments are skipped because an apostrophe in one would otherwise open a quote and
+    hide the real closing parenthesis.
+    """
+    quote, escaped = None, None
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif char == "\\":
+            index += 1
+            escaped = index
+        elif char in "'\"" and quote in (None, char):
+            quote = None if quote else char
+        elif text.startswith("$(", index):
+            index = find_closing_parenthesis(text, index + 2)
+        elif char == "`":
+            index = find_closing_backquote(text, index + 1)
+        elif not quote and char == "(":
+            index = find_closing_parenthesis(text, index + 1)
+        elif not quote and char == ")":
+            return index
+        elif (
+            not quote
+            and char == "#"
+            and text[index - 1] in CHARS_BEFORE_COMMENT
+            and index - 1 != escaped
+        ):
+            index = find_comment_end(text, index)
+        index += 1
+    raise BlockedError("cannot parse an unterminated command substitution")
+
+
 def take_substitutions(text):
     """Replace $(...) and `...` outside single quotes with a word, returning their contents.
 
@@ -87,25 +136,17 @@ def take_substitutions(text):
             result.append(char)
             index += 1
         elif text.startswith("$(", index):
-            depth, end = 1, index + 2
-            while end < len(text) and depth:
-                depth += {"(": 1, ")": -1}.get(text[end], 0)
-                end += 1
-            if depth:
-                raise BlockedError("cannot parse an unterminated command substitution")
-            inner.append(text[index + 2 : end - 1])
+            end = find_closing_parenthesis(text, index + 2)
+            inner.append(text[index + 2 : end])
             result.append("_")
-            index = end
+            index = end + 1
         elif char == "`":
-            end = text.find("`", index + 1)
-            if end < 0:
-                raise BlockedError("cannot parse an unterminated backquote")
+            end = find_closing_backquote(text, index + 1)
             inner.append(text[index + 1 : end])
             result.append("_")
             index = end + 1
         elif char == "#" and not quote and (not result or result[-1] in CHARS_BEFORE_COMMENT):
-            newline = text.find("\n", index)
-            index = newline if newline >= 0 else len(text)
+            index = find_comment_end(text, index)
         else:
             result.append(char)
             index += 1
