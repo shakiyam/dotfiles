@@ -2,7 +2,7 @@
 name: compare-repo
 description: 現在のリポジトリとリファレンスのリポジトリを比べ、構成や共通ファイルの差分を分類して報告する(読み取り専用)。兄弟リポジトリをリファレンスに揃える作業の前や、リポジトリ間の差分の確認を頼まれたときに使う。
 argument-hint: <reference-repository>
-allowed-tools: Read, Glob, Grep, Bash
+allowed-tools: Read, Bash
 context: fork
 agent: Explore
 ---
@@ -29,11 +29,11 @@ agent: Explore
    - lintの設定ファイル(`.markdownlint.json`など)
    - AGENTS.md
    - ルート直下のシェルスクリプト
-3. 必要に応じてRead、Glob、Grepで詳しく調べる
+3. 必要に応じて、ファイルを読み、検索して詳しく調べる
 
 ## ルール
 
-- Bashは上の2つのスクリプトにだけ使う
+- Bashは、上の2つのスクリプトと、読み取りだけの検索(`grep`、`find`など)にだけ使う
 - 報告に徹し、変更するかどうかの判断はユーザーに委ねる
 - プロジェクト固有の事情による差異は、その旨を注記する
 
