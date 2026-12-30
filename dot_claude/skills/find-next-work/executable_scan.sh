@@ -16,6 +16,13 @@ set -Eeu -o pipefail
 #                     completed run on the default branch, among the latest 50 runs, failed, timed out or
 #                     failed to start; only for repositories with .github/workflows)
 #   workflow-unknown  first line of the gh error, or why the default branch is unknown
+#   issue-open        #<n> author=<login> last=<login> participants=<n> <title>  (one line per open issue)
+#   pr-open           #<n> author=<login> last=<login> participants=<n> [draft] <title>  (one line per open
+#                     pull request; "[draft] " only for drafts)
+#                     For both kinds, last is who spoke last: the author if nobody replied, and for a pull
+#                     request also whoever committed after the last comment or review. The user is "me".
+#                     An extra "only the latest <n> of <n> are listed" line follows if there are too many.
+#   github-unknown    first line of the gh error from listing issues and pull requests
 #   clean             no details; printed when none of the above apply
 
 die() {
@@ -71,6 +78,70 @@ scan_workflows() {
   while IFS= read -r line; do
     printf '%s\tworkflow-failed\t%s\n' "$repo" "$line"
   done < <(printf '%s' "$runs" | grep -v '^$' || true)
+}
+
+# Prints issue-open, pr-open or github-unknown lines for the repository, or nothing if
+# no issue or pull request is open.
+scan_github() {
+  local repo=$1 query filter lines line
+  # One query for everything, because each call takes a noticeable part of a second.
+  # shellcheck disable=SC2016 # $owner and $name are GraphQL variables, not shell ones
+  query='query($owner: String!, $name: String!) {
+    viewer { login }
+    repository(owner: $owner, name: $name) {
+      issues(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        totalCount
+        nodes {
+          number title author { login } participants { totalCount }
+          comments(last: 1) { nodes { author { login } } }
+        }
+      }
+      pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        totalCount
+        nodes {
+          number title isDraft createdAt author { login } participants { totalCount }
+          timelineItems(last: 1, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
+            nodes {
+              ... on IssueComment { author { login } createdAt }
+              ... on PullRequestReview { author { login } submittedAt }
+            }
+          }
+          commits(last: 1) { nodes { commit { committedDate author { user { login } } } } }
+        }
+      }
+    }
+  }'
+  # The author of a deleted account is null, and GitHub shows it as ghost. Titles are
+  # written by others, so control characters must not break the line format.
+  # shellcheck disable=SC2016 # $me and the like are jq variables, not shell ones
+  filter='.data
+    | .viewer.login as $me
+    | def name: (.login // "ghost") | if . == $me then "me" else . end;
+      def describe($last): "#\(.number) author=\(.author | name) last=\($last | name) participants=\(.participants.totalCount) \(if .isDraft then "[draft] " else "" end)\(.title | gsub("[[:cntrl:]]"; " "))";
+      def rest($kind): (.nodes | length) as $listed
+        | select(.totalCount > $listed)
+        | "\($kind)\tonly the latest \($listed) of \(.totalCount) are listed";
+      .repository
+    | (.issues
+        | (.nodes[] | (.comments.nodes[0] // .) as $spoken | "issue-open\t\(describe($spoken.author))"),
+          rest("issue-open")),
+      (.pullRequests
+        | (.nodes[]
+            | (.timelineItems.nodes[0] // .) as $spoken
+            | .commits.nodes[0].commit as $commit
+            | (if $commit.committedDate > ($spoken.submittedAt // $spoken.createdAt)
+                then $commit.author.user // .author
+                else $spoken.author end) as $last
+            | "pr-open\t\(describe($last))"),
+          rest("pr-open"))'
+  if ! lines=$(cd "$repo" && gh api graphql -F owner='{owner}' -F name='{repo}' \
+    -f query="$query" --jq "$filter" 2>"$GH_ERROR"); then
+    printf '%s\tgithub-unknown\t%s\n' "$repo" "$(head -n 1 "$GH_ERROR")"
+    return
+  fi
+  while IFS= read -r line; do
+    printf '%s\t%s\n' "$repo" "$line"
+  done < <(printf '%s' "$lines" | grep -v '^$' || true)
 }
 
 scan() {
@@ -152,6 +223,13 @@ scan() {
       printf '%s\n' "$workflows"
       found=true
     fi
+  fi
+
+  local github
+  github=$(scan_github "$repo")
+  if [[ -n "$github" ]]; then
+    printf '%s\n' "$github"
+    found=true
   fi
 
   if [[ "$found" == false ]]; then
